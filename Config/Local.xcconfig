@@ -1,0 +1,6 @@
+// Local developer overrides. Do NOT commit secrets.
+// Wire this file in Xcode: Target → Build Settings → Info.plist Preprocessor Prefix File or User-Defined Settings
+// and/or reference $(POCKETBASE_BASE_URL) from an Info.plist key named POCKETBASE_BASE_URL.
+
+// Example (uncomment and edit):
+// POCKETBASE_BASE_URL = https://your-pocketbase.example.com

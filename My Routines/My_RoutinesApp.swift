@@ -1,10 +1,3 @@
-//
-//  My_RoutinesApp.swift
-//  My Routines
-//
-//  Created by Daniel Villalobos del Baño on 30/08/2025.
-//
-
 import SwiftUI
 
 @main
