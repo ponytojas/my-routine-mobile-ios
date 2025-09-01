@@ -3,7 +3,7 @@ import Observation
 
 @Observable
 final class RoutinesRootViewModel {
-    enum Screen: Equatable { case loading, selectRoutine, detail(RoutineBundle) }
+    enum Screen: Equatable { case loading, selectRoutine, detail(RoutineBundle), noLocal(selectedRoutineId: String) }
 
     var screen: Screen = .loading
     var errorMessage: String?
@@ -27,12 +27,14 @@ final class RoutinesRootViewModel {
             screen = .detail(bundle)
             return
         }
-        // If user has a selected routine, download it, else show selection
-        guard let rid = selectedRoutineId else {
-            screen = .selectRoutine
+        // Offline-first: if a routine is already selected but no local cache, do NOT auto-fetch.
+        // Let the user decide to download or change routine.
+        if let rid = selectedRoutineId {
+            screen = .noLocal(selectedRoutineId: rid)
             return
         }
-        Task { await downloadAndPersist(routineId: rid) }
+        // No selection at all -> show selection screen (this will fetch list on demand)
+        screen = .selectRoutine
     }
 
     @MainActor
@@ -47,7 +49,8 @@ final class RoutinesRootViewModel {
             screen = .detail(bundle)
         } catch {
             errorMessage = humanize(error)
-            screen = .selectRoutine
+            // Return to the noLocal state with the same routineId to let the user retry or change routine.
+            screen = .noLocal(selectedRoutineId: routineId)
         }
     }
 
@@ -88,17 +91,35 @@ struct RoutinesRootView: View {
         _vm = State(initialValue: RoutinesRootViewModel(repo: repo, userId: user.id, token: token))
     }
 
+    private var hasSelectedRoutine: Bool {
+        if case .detail = vm.screen { return true }
+        if case .noLocal = vm.screen { return true }
+        return false
+    }
+
+    private var navTitle: String {
+        if case .detail(let bundle) = vm.screen { return bundle.routine.name }
+        return "My Routines"
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             content
         }
-        .navigationTitle("My Routines")
+        .navigationTitle(navTitle)
         .toolbar {
-            ToolbarItem(placement: .topBarTrailing) {
-                Button(role: .destructive, action: onLogout) { Image(systemName: "rectangle.portrait.and.arrow.right") }
+            if hasSelectedRoutine {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(role: .destructive, action: {
+                        Task { await vm.clearLocalAndUnselect() }
+                    }) {
+                        Image(systemName: "star.slash")
+                    }
+                }
             }
         }
         .task { vm.start(selectedRoutineId: user.selectedRoutine) }
+
     }
 
     @ViewBuilder
@@ -110,10 +131,42 @@ struct RoutinesRootView: View {
             RoutineSelectionView(token: token, loadError: vm.errorMessage) { routine in
                 Task { await vm.downloadAndPersist(routineId: routine.id) }
             }
-        case .detail(let bundle):
-            RoutineDetailView(bundle: bundle) {
-                Task { await vm.clearLocalAndUnselect() }
+        case .noLocal(let rid):
+            VStack(spacing: 16) {
+                if let msg = vm.errorMessage {
+                    Text(msg)
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                ContentUnavailableView(
+                    "Offline data not found",
+                    systemImage: "exclamationmark.triangle",
+                    description: Text("Your account has a selected routine, but it hasn't been downloaded yet. You can download it now for offline use or choose a different routine.")
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+                HStack {
+                    Button {
+                        Task { await vm.clearLocalAndUnselect() }
+                    } label: {
+                        Label("Change routine", systemImage: "arrow.2.squarepath")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.bordered)
+
+                    Button {
+                        Task { await vm.downloadAndPersist(routineId: rid) }
+                    } label: {
+                        Label("Download routine", systemImage: "arrow.down.circle")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                }
             }
+            .padding()
+        case .detail(let bundle):
+            RoutineDetailView(bundle: bundle)
         }
     }
 }
